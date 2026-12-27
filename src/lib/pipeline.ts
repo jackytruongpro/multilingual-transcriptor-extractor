@@ -24,11 +24,12 @@ type RunOptions = {
   language: LanguageCode;
   engine: Engine;
   apiKey?: string;
+  model?: string | null;
   signal: AbortSignal;
   callbacks: PipelineCallbacks;
 };
 
-export async function runPipeline({ file, language, engine, apiKey = '', signal, callbacks }: RunOptions): Promise<PipelineResult> {
+export async function runPipeline({ file, language, engine, apiKey = '', model = null, signal, callbacks }: RunOptions): Promise<PipelineResult> {
   const userKey = apiKey.trim();
   const useDemo = engine === 'demo' && !userKey;
   const { onStep, onProgress } = callbacks;
@@ -104,6 +105,7 @@ export async function runPipeline({ file, language, engine, apiKey = '', signal,
       filename: `segment-${String(index + 1).padStart(3, '0')}.wav`,
       language,
       apiKey: userKey || undefined,
+      model: model || undefined,
       signal,
       onUploadProgress: (fraction) =>
         onProgress(10 + ((index + fraction) / chunkCount) * 82, label),

@@ -52,6 +52,7 @@ export default function App() {
   const [transcript, setTranscript] = useState('');
   const [demo, setDemo] = useState(false);
   const [engine, setEngine] = useState<Engine>('demo');
+  const [model, setModel] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState(readStoredKey);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
@@ -70,7 +71,10 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     fetchStatus(controller.signal)
-      .then((status) => setEngine(status.engine))
+      .then((status) => {
+        setEngine(status.engine);
+        setModel(status.model);
+      })
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
@@ -128,6 +132,7 @@ export default function App() {
         language,
         engine,
         apiKey,
+        model,
         signal: controller.signal,
         callbacks: {
           onStep: (id, state) => setSteps((current) => ({ ...current, [id]: state })),
@@ -154,7 +159,7 @@ export default function App() {
     } finally {
       controllerRef.current = null;
     }
-  }, [apiKey, engine, language, media]);
+  }, [apiKey, engine, language, media, model]);
 
   const cancel = useCallback(() => {
     controllerRef.current?.abort();
