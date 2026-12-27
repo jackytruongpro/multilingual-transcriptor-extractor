@@ -6,31 +6,58 @@
  *   TRANSCRIPTION_API_KEY / OPENAI_API_KEY   clé serveur (jamais exposée au navigateur)
  *   TRANSCRIPTION_API_URL                    endpoint dédié compatible multipart
  *   TRANSCRIPTION_MODEL                      modèle (gpt-transcribe par défaut)
+ *
+ * Sans clé serveur, l'utilisateur peut fournir sa propre clé OpenAI via l'en-tête
+ * `x-openai-key` : elle n'est utilisée que pour la requête en cours et n'est jamais stockée.
  */
 
 const OPENAI_TRANSCRIPTIONS_URL = 'https://api.openai.com/v1/audio/transcriptions';
+const OPENAI_MODELS_URL = 'https://api.openai.com/v1/models';
 const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const MAX_CHUNK_SECONDS = 300;
 
 /**
  * @typedef {Record<string, string | undefined>} ApiEnv
- * @typedef {{ engine: 'openai' | 'custom' | 'demo', url: string | null, key: string, model: string | null }} EngineConfig
+ * @typedef {'server' | 'client' | 'none'} KeySource
+ * @typedef {{ engine: 'openai' | 'custom' | 'demo', url: string | null, key: string, model: string | null, keySource: KeySource }} EngineConfig
  */
 
-/** @param {ApiEnv} [env] @returns {EngineConfig} */
-export function resolveEngine(env = {}) {
+/** @param {ApiEnv} [env] @param {string} [clientKey] @returns {EngineConfig} */
+export function resolveEngine(env = {}, clientKey = '') {
   const read = (key) => (typeof env[key] === 'string' ? env[key].trim() : '');
-  const key = read('TRANSCRIPTION_API_KEY') || read('OPENAI_API_KEY');
+  const serverKey = read('TRANSCRIPTION_API_KEY') || read('OPENAI_API_KEY');
   const customUrl = read('TRANSCRIPTION_API_URL');
   const model = read('TRANSCRIPTION_MODEL');
+  const userKey = clientKey.trim();
 
   if (customUrl) {
-    return { engine: 'custom', url: customUrl, key, model: model || null };
+    return {
+      engine: 'custom',
+      url: customUrl,
+      key: serverKey,
+      model: model || null,
+      keySource: serverKey ? 'server' : 'none',
+    };
   }
-  if (key) {
-    return { engine: 'openai', url: OPENAI_TRANSCRIPTIONS_URL, key, model: model || 'gpt-transcribe' };
+  if (userKey) {
+    return {
+      engine: 'openai',
+      url: OPENAI_TRANSCRIPTIONS_URL,
+      key: userKey,
+      model: model || 'gpt-transcribe',
+      keySource: 'client',
+    };
   }
-  return { engine: 'demo', url: null, key: '', model: null };
+  if (serverKey) {
+    return {
+      engine: 'openai',
+      url: OPENAI_TRANSCRIPTIONS_URL,
+      key: serverKey,
+      model: model || 'gpt-transcribe',
+      keySource: 'server',
+    };
+  }
+  return { engine: 'demo', url: null, key: '', model: null, keySource: 'none' };
 }
 
 /** @param {unknown} body @param {number} [status] */
@@ -80,7 +107,55 @@ export async function handleApiRequest(request, env = {}) {
     return handleTranscribe(request, env);
   }
 
+  if (pathname === '/api/verify-key') {
+    if (request.method !== 'POST') {
+      return jsonError(405, 'Méthode non autorisée.');
+    }
+    return handleVerifyKey(request);
+  }
+
   return jsonError(404, 'Ressource introuvable.');
+}
+
+/** Vérifie qu'une clé OpenAI fournie par l'utilisateur est acceptée par l'API. */
+/** @param {Request} request */
+async function handleVerifyKey(request) {
+  if (!isSameOrigin(request)) {
+    return jsonError(403, "Cette requête n'est pas autorisée.");
+  }
+
+  const key = (request.headers.get('x-openai-key') || '').trim();
+  if (!key || !/^[\x21-\x7e]{8,512}$/.test(key)) {
+    return json({ valid: false, error: 'La clé saisie est invalide.' });
+  }
+
+  /** @type {Response} */
+  let response;
+  try {
+    response = await fetch(OPENAI_MODELS_URL, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${key}` },
+    });
+  } catch {
+    return jsonError(502, 'Le service OpenAI est injoignable. Vérifiez votre connexion.');
+  }
+
+  if (response.ok) {
+    return json({ valid: true });
+  }
+  if (response.status === 401 || response.status === 403) {
+    return json({ valid: false, error: 'La clé OpenAI a été refusée.' });
+  }
+  if (response.status === 429) {
+    return json({
+      valid: false,
+      error: 'Le quota de cette clé OpenAI est atteint. Réessayez plus tard.',
+    });
+  }
+  if (response.status >= 500) {
+    return jsonError(503, 'Le service OpenAI est momentanément indisponible.');
+  }
+  return json({ valid: false, error: "La clé OpenAI n'a pas pu être vérifiée." });
 }
 
 /** @param {Request} request @param {ApiEnv} env */
@@ -89,11 +164,16 @@ async function handleTranscribe(request, env) {
     return jsonError(403, "Cette requête n'est pas autorisée.");
   }
 
-  const config = resolveEngine(env);
+  const clientKey = (request.headers.get('x-openai-key') || '').trim();
+  if (clientKey && !/^[\x21-\x7e]{8,512}$/.test(clientKey)) {
+    return jsonError(400, 'La clé OpenAI fournie est invalide.', 'invalid_key');
+  }
+
+  const config = resolveEngine(env, clientKey);
   if (config.engine === 'demo') {
     return jsonError(
       503,
-      "Aucun moteur de transcription n'est configuré sur ce serveur.",
+      "Aucun moteur de transcription n'est configuré sur ce serveur. Renseignez votre clé OpenAI dans l'application.",
       'not_configured',
     );
   }
@@ -147,7 +227,7 @@ async function handleTranscribe(request, env) {
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
-    return upstreamError(response.status, detail);
+    return upstreamError(response.status, detail, config.keySource === 'client');
   }
 
   const payloadType = response.headers.get('content-type') || '';
@@ -169,12 +249,14 @@ async function handleTranscribe(request, env) {
   return json({ text: text.trim(), model: config.model });
 }
 
-/** @param {number} status @param {string} [detail] */
-function upstreamError(status, detail = '') {
+/** @param {number} status @param {string} [detail] @param {boolean} [usedClientKey] */
+function upstreamError(status, detail = '', usedClientKey = false) {
   if (status === 401 || status === 403) {
     return jsonError(
       502,
-      "La clé de transcription a été refusée. Vérifiez la variable TRANSCRIPTION_API_KEY sur le serveur.",
+      usedClientKey
+        ? 'Votre clé OpenAI a été refusée. Vérifiez la clé saisie dans l’application.'
+        : 'La clé de transcription a été refusée. Vérifiez la variable TRANSCRIPTION_API_KEY sur le serveur.',
       'upstream_auth',
     );
   }
@@ -191,6 +273,14 @@ function upstreamError(status, detail = '') {
     return jsonError(
       429,
       'Le quota du service de transcription est atteint. Réessayez dans quelques instants.',
+    );
+  }
+  if (status === 402) {
+    return jsonError(
+      402,
+      usedClientKey
+        ? 'Le crédit de votre compte OpenAI est épuisé. Vérifiez votre facturation OpenAI.'
+        : 'Le quota du service de transcription est atteint. Réessayez dans quelques instants.',
     );
   }
   if (status >= 500) {

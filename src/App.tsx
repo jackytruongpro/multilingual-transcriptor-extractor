@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiKeyModal } from './components/ApiKeyModal';
 import { AppHeader } from './components/AppHeader';
 import { DropZone } from './components/DropZone';
 import { FileSummary } from './components/FileSummary';
@@ -23,6 +24,16 @@ const STEP_DEFS: { id: StepId; label: string }[] = [
   { id: 'finalize', label: 'Finalisation du document' },
 ];
 
+const API_KEY_STORAGE = 'audioscribe.openai-key';
+
+function readStoredKey(): string {
+  try {
+    return window.localStorage.getItem(API_KEY_STORAGE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 const IDLE_STEPS: Record<StepId, StepState> = {
   extract: 'pending',
   chunk: 'pending',
@@ -41,7 +52,20 @@ export default function App() {
   const [transcript, setTranscript] = useState('');
   const [demo, setDemo] = useState(false);
   const [engine, setEngine] = useState<Engine>('demo');
+  const [apiKey, setApiKey] = useState(readStoredKey);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+
+  const persistApiKey = useCallback((value: string) => {
+    setApiKey(value);
+    try {
+      const trimmed = value.trim();
+      if (trimmed) window.localStorage.setItem(API_KEY_STORAGE, trimmed);
+      else window.localStorage.removeItem(API_KEY_STORAGE);
+    } catch {
+      // Stockage local indisponible : la clé reste en mémoire pour la session.
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,6 +127,7 @@ export default function App() {
         file: media.file,
         language,
         engine,
+        apiKey,
         signal: controller.signal,
         callbacks: {
           onStep: (id, state) => setSteps((current) => ({ ...current, [id]: state })),
@@ -129,7 +154,7 @@ export default function App() {
     } finally {
       controllerRef.current = null;
     }
-  }, [engine, language, media]);
+  }, [apiKey, engine, language, media]);
 
   const cancel = useCallback(() => {
     controllerRef.current?.abort();
@@ -141,12 +166,23 @@ export default function App() {
   );
 
   const processing = stage === 'processing';
-  const showDemoNote = engine === 'demo' && stage !== 'done' && !error;
+  const hasUserKey = apiKey.trim().length > 0;
+  const needsUserKey = engine === 'demo' && !hasUserKey;
+  const showDemoNote = needsUserKey && stage !== 'done' && !error;
+  const keyActive = hasUserKey;
 
   return (
     <div className="page">
       <div className="shell">
-        <AppHeader />
+        <AppHeader keyActive={keyActive} onOpenKey={() => setKeyModalOpen(true)} />
+
+        <ApiKeyModal
+          open={keyModalOpen}
+          currentKey={apiKey}
+          onClose={() => setKeyModalOpen(false)}
+          onSave={persistApiKey}
+          onClear={() => persistApiKey('')}
+        />
 
         <main>
           <section className="hero">
@@ -202,7 +238,8 @@ export default function App() {
                   {showDemoNote && (
                     <p className="engine-note">
                       <span className="engine-dot" aria-hidden="true" />
-                      Moteur de transcription non configuré — mode démonstration actif.
+                      Clé API inactive — cliquez sur « Clé API » en haut à droite pour saisir votre
+                      clé OpenAI.
                     </p>
                   )}
 
@@ -216,7 +253,7 @@ export default function App() {
                         type="button"
                         className="btn btn-primary btn-lg"
                         onClick={start}
-                        disabled={!media}
+                        disabled={!media || needsUserKey}
                       >
                         {error && media ? 'Réessayer la transcription' : 'Lancer la transcription'}
                       </button>

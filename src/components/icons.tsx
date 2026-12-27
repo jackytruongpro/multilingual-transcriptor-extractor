@@ -97,6 +97,14 @@ export const IconAlert = (props: IconProps) => (
   </Svg>
 );
 
+export const IconKey = (props: IconProps) => (
+  <Svg {...props}>
+    <circle cx="8" cy="15" r="3.5" />
+    <path d="m10.75 12.5 8-8" />
+    <path d="m15.5 7.75 2.25 2.25" />
+    <path d="m18 5.25 2.25 2.25" />
+  </Svg>);
+
 export const IconSpinner = (props: IconProps) => (
   <Svg {...props}>
     <path d="M12 3.75a8.25 8.25 0 1 0 8.25 8.25" />

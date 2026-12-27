@@ -1,4 +1,9 @@
-export function AppHeader() {
+type Props = {
+  keyActive: boolean;
+  onOpenKey: () => void;
+};
+
+export function AppHeader({ keyActive, onOpenKey }: Props) {
   return (
     <header className="app-header">
       <span className="brand-mark" aria-hidden="true">
@@ -10,6 +15,15 @@ export function AppHeader() {
         </svg>
       </span>
       <span className="brand-name">AudioScribe</span>
+      <button
+        type="button"
+        className="key-status"
+        onClick={onOpenKey}
+        aria-label={keyActive ? 'Clé API active — modifier la clé' : 'Clé API inactive — configurer la clé'}
+      >
+        <span className={`key-status-dot${keyActive ? ' is-active' : ''}`} aria-hidden="true" />
+        Clé API
+      </button>
     </header>
   );
 }

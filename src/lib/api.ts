@@ -20,17 +20,36 @@ export async function fetchStatus(signal?: AbortSignal): Promise<ServerStatus> {
   };
 }
 
+export type VerifyKeyResult = { valid: boolean; error?: string };
+
+/** Vérifie auprès du serveur qu'une clé OpenAI fournie par l'utilisateur est acceptée. */
+export async function verifyApiKey(apiKey: string, signal?: AbortSignal): Promise<VerifyKeyResult> {
+  const response = await fetch('/api/verify-key', {
+    method: 'POST',
+    signal,
+    headers: { accept: 'application/json', 'x-openai-key': apiKey },
+  });
+  const data = (await response.json().catch(() => null)) as
+    | { valid?: boolean; error?: string }
+    | null;
+  if (!response.ok) {
+    throw new Error(data?.error ?? "La clé OpenAI n'a pas pu être vérifiée.");
+  }
+  return { valid: data?.valid === true, error: data?.error };
+}
+
 type TranscribeChunkOptions = {
   blob: Blob;
   filename: string;
   language: LanguageCode;
   signal: AbortSignal;
+  apiKey?: string;
   onUploadProgress?: (fraction: number) => void;
 };
 
 /** Envoie un segment au serveur ; XHR permet de suivre la progression de l'envoi et d'annuler. */
 export function transcribeChunk(options: TranscribeChunkOptions): Promise<string> {
-  const { blob, filename, language, signal, onUploadProgress } = options;
+  const { blob, filename, language, signal, apiKey, onUploadProgress } = options;
 
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -42,6 +61,7 @@ export function transcribeChunk(options: TranscribeChunkOptions): Promise<string
     xhr.open('POST', '/api/transcribe');
     xhr.responseType = 'text';
     xhr.timeout = 10 * 60 * 1000;
+    if (apiKey) xhr.setRequestHeader('x-openai-key', apiKey);
 
     const onAbort = () => xhr.abort();
     signal.addEventListener('abort', onAbort);

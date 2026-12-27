@@ -23,11 +23,14 @@ type RunOptions = {
   file: File;
   language: LanguageCode;
   engine: Engine;
+  apiKey?: string;
   signal: AbortSignal;
   callbacks: PipelineCallbacks;
 };
 
-export async function runPipeline({ file, language, engine, signal, callbacks }: RunOptions): Promise<PipelineResult> {
+export async function runPipeline({ file, language, engine, apiKey = '', signal, callbacks }: RunOptions): Promise<PipelineResult> {
+  const userKey = apiKey.trim();
+  const useDemo = engine === 'demo' && !userKey;
   const { onStep, onProgress } = callbacks;
   const guard = () => {
     if (signal.aborted) throw new PipelineError('canceled');
@@ -61,7 +64,7 @@ export async function runPipeline({ file, language, engine, signal, callbacks }:
 
   // Mode démonstration : le fichier est réellement décodé et découpé, mais aucun
   // moteur distant n'est configuré. Le texte produit est explicitement signalé.
-  if (engine === 'demo') {
+  if (useDemo) {
     onStep('transcribe', 'active');
     for (let index = 0; index < chunkCount; index += 1) {
       guard();
@@ -100,6 +103,7 @@ export async function runPipeline({ file, language, engine, signal, callbacks }:
       blob,
       filename: `segment-${String(index + 1).padStart(3, '0')}.wav`,
       language,
+      apiKey: userKey || undefined,
       signal,
       onUploadProgress: (fraction) =>
         onProgress(10 + ((index + fraction) / chunkCount) * 82, label),
@@ -136,6 +140,6 @@ function buildDemoTranscript(
     'Mode démonstration — aucun moteur de transcription n’est configuré sur le serveur.',
     `Ce texte est un exemple généré localement. Il vous permet de tester la relecture, la correction, la copie et l’export en .TXT ou .DOCX.`,
     `Le fichier « ${fileName} » a bien été lu, décodé puis découpé en ${chunkCount} segment${chunkCount > 1 ? 's' : ''} audio mono 16 kHz (durée : ${duration}, langue demandée : ${languageLabel(language)}).`,
-    'Pour obtenir la transcription réelle de cet enregistrement, renseignez la variable d’environnement TRANSCRIPTION_API_KEY (ou OPENAI_API_KEY) sur le serveur, puis relancez l’import.',
+    'Pour obtenir la transcription réelle de cet enregistrement, renseignez votre clé OpenAI dans le champ « Clé API OpenAI » de l’application, puis relancez l’import.',
   ].join('\n\n');
 }
